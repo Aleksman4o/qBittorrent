@@ -887,8 +887,17 @@ bool TorrentImpl::needSaveResumeData() const
 #endif
 }
 
-void TorrentImpl::requestResumeData(const lt::resume_data_flags_t flags)
+void TorrentImpl::requestResumeData(lt::resume_data_flags_t flags)
 {
+    if (m_session->isSavingResumeData() && m_deferredRequestResumeDataInvoked)
+    {
+        // A queued request may concern qBittorrent-only state, which does not
+        // set libtorrent's resume-data dirty flags.
+        flags &= ~lt::torrent_handle::only_if_modified;
+        if (m_maintenanceJob == MaintenanceJob::HandleMetadata)
+            flags |= lt::torrent_handle::save_info_dict;
+    }
+
     m_nativeHandle.save_resume_data(flags);
     m_deferredRequestResumeDataInvoked = false;
 
@@ -897,14 +906,20 @@ void TorrentImpl::requestResumeData(const lt::resume_data_flags_t flags)
 
 void TorrentImpl::deferredRequestResumeData()
 {
-    if (!m_deferredRequestResumeDataInvoked)
+    const auto request = [this]
     {
-        QMetaObject::invokeMethod(this, [this]
-        {
-            requestResumeData((m_maintenanceJob == MaintenanceJob::HandleMetadata)
-                    ? lt::torrent_handle::save_info_dict : lt::resume_data_flags_t());
-        }, Qt::QueuedConnection);
+        requestResumeData((m_maintenanceJob == MaintenanceJob::HandleMetadata)
+                ? lt::torrent_handle::save_info_dict : lt::resume_data_flags_t());
+    };
 
+    if (m_session->isSavingResumeData())
+    {
+        // The blocking shutdown loop handles libtorrent alerts, not Qt metacalls.
+        request();
+    }
+    else if (!m_deferredRequestResumeDataInvoked)
+    {
+        QMetaObject::invokeMethod(this, request, Qt::QueuedConnection);
         m_deferredRequestResumeDataInvoked = true;
     }
 }
