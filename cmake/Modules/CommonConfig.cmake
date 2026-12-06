@@ -117,4 +117,46 @@ endif()
 
 if (LibtorrentRasterbar_VERSION VERSION_GREATER_EQUAL ${minLibtorrentVersion})
     target_compile_definitions(qbt_common_cfg INTERFACE QBT_USES_LIBTORRENT2)
+
+    # Development versions of libtorrent can change these interfaces before
+    # the advertised version number is updated.
+    function(check_libtorrent_features)
+        include(CheckCXXSourceCompiles)
+        include(CMakePushCheckState)
+        cmake_push_check_state(RESET)
+        set(CMAKE_CXX_STANDARD 20)
+        set(CMAKE_REQUIRED_LIBRARIES LibtorrentRasterbar::torrent-rasterbar)
+        unset(QBT_LIBTORRENT_READ_AHEAD CACHE)
+        check_cxx_source_compiles([=[
+            #include <libtorrent/disk_interface.hpp>
+            int main() { lt::read_ahead_hint hint{}; (void) hint; }
+        ]=] QBT_LIBTORRENT_READ_AHEAD)
+        unset(QBT_LIBTORRENT_CHECK_FILES_HINT CACHE)
+        check_cxx_source_compiles([=[
+            #include <libtorrent/disk_interface.hpp>
+            #include <type_traits>
+            using Handler = std::function<void(lt::status_t, const lt::storage_error &,
+                lt::typed_bitfield<lt::piece_index_t>)>;
+            using CheckFiles = void (lt::disk_interface::*)(lt::storage_index_t,
+                const lt::add_torrent_params *, lt::aux::vector<std::string, lt::file_index_t>, Handler);
+            static_assert(std::is_same_v<decltype(&lt::disk_interface::async_check_files), CheckFiles>);
+            int main() {}
+        ]=] QBT_LIBTORRENT_CHECK_FILES_HINT)
+        unset(QBT_LIBTORRENT_BUILTIN_SMART_BAN CACHE)
+        check_cxx_source_compiles([=[
+            #include <libtorrent/settings_pack.hpp>
+            int main() { return int(lt::settings_pack::enable_smart_ban) == 0; }
+        ]=] QBT_LIBTORRENT_BUILTIN_SMART_BAN)
+        cmake_pop_check_state()
+    endfunction()
+    check_libtorrent_features()
+    if (QBT_LIBTORRENT_READ_AHEAD)
+        target_compile_definitions(qbt_common_cfg INTERFACE QBT_LIBTORRENT_READ_AHEAD)
+    endif()
+    if (QBT_LIBTORRENT_CHECK_FILES_HINT)
+        target_compile_definitions(qbt_common_cfg INTERFACE QBT_LIBTORRENT_CHECK_FILES_HINT)
+    endif()
+    if (QBT_LIBTORRENT_BUILTIN_SMART_BAN)
+        target_compile_definitions(qbt_common_cfg INTERFACE QBT_LIBTORRENT_BUILTIN_SMART_BAN)
+    endif()
 endif()
